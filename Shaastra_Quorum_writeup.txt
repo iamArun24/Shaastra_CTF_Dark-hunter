@@ -1,0 +1,117 @@
+========================================================================
+CTF WRITE-UP: crypto/Quorum (Shaastra)
+========================================================================
+
+Challenge Name : crypto/Quorum
+Event          : Shaastra
+Points         : 300
+Flag Format    : Shaastra{...} (case-sensitive)
+Attachment     : http://34.14.161.157/uploads?key=44a489dbb9da166f80e417122ca026d00c37f218d1929d8a6d64759f32bcb458%2Fc3_quorum.zip
+OpenCode Model : deepseek-v4.1-flash-free (Session: ses_d766c6ceeffe56egpo5ZiouG99)
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+The prize vault key is split between five custodians. Any three of
+them can open the vault; two on their own should learn nothing. To be
+extra careful, the shares are dealt again every hour. Meera and Kabir
+kept every share they were ever given, and nobody else is willing to
+help. Open the vault anyway.
+
+Files (89876 bytes zip):
+  quorum.py          - 3-of-5 Shamir over GF(2^8), AES-GCM vault
+  shares_meera.csv   - x=2, every hour, 1080 deals
+  shares_kabir.csv   - x=5, every hour, 1080 deals
+  vault.enc          - AES-GCM (nonce+ct+tag), 140 bytes
+
+quorum.py core:
+  THRESHOLD=3, CUSTODIANS=(1,2,3,4,5)
+  deal(key):
+    for each byte s:
+      coeffs = [s] + [1+randbelow(255) for _ in range(2)]  # a,b in 1..255
+      share[x] = s + a*x + b*x^2  (GF(2^8) with 0x11B)
+  seal(data,key): AES-GCM, random 12B nonce
+  open/combine: Lagrange at 0, needs 3 shares of SAME hour
+
+We have only 2 custodians (2 and 5) but 1080 hourly deals of same key.
+
+------------------------------------------------------------------------
+2. RECONNAISSANCE
+------------------------------------------------------------------------
+  curl.exe -o c3_quorum.zip "http://34.14.161.157/uploads?key=44a4...%2Fc3_quorum.zip"
+  Expand-Archive c3_quorum.zip quorum
+  Read quorum.py, wc shares (1080 rows each), hex decode vault.enc.
+
+Audit fix note in file:
+  "1.2 fix from the audit: some deals could be opened with fewer than
+   three shares. Every deal now really needs three."
+
+That hints old bug was zero coefficients; fix forces a,b != 0
+(1+randbelow(255)). But reuse across many deals still leaks.
+
+------------------------------------------------------------------------
+3. VULNERABILITY ANALYSIS
+------------------------------------------------------------------------
+Per byte, per hour h: y2 = s + a*2 + b*4, y5 = s + a*5 + b*25 (GF math).
+Unknowns per deal: s (key byte, constant across hours), a_h, b_h fresh.
+2 equations, 3 unknowns -> normally unbreakable.
+
+But a_h,b_h in 1..255, i.e. NEVER zero by design. Therefore for a WRONG
+guess s' != s, the implied (a',b') solved from y2,y5 would be uniform
+random in GF(256). Probability both non-zero = (255/256)^2? Actually
+with field 256 values, P(a'!=0 and b'!=0) ~ (255/256)^2 ~ 0.992.
+Over 1080 independent hours, P(survives all hours) = 0.992^1080 ~ 0.0002.
+So wrong s' will almost surely cause at least one hour where implied
+a'==0 or b'==0, which is impossible under honest dealing -> s' ruled out.
+
+True s never causes zero (since honest a,b !=0). Hence intersect
+exclusions over 1080 hours -> unique survivor per byte = true key byte.
+
+This is "never.zero.is.never.random" - share reuse + zero-exclusion
+oracle.
+
+------------------------------------------------------------------------
+4. EXPLOITATION
+------------------------------------------------------------------------
+Python solver (no Crypto needed except final decrypt):
+
+  for byte_pos in 0..31:
+    for candidate s in 0..255:
+      ok=True
+      for h in 0..1079:
+        y2=meera[h][pos]; y5=kabir[h][pos]
+        # solve 2x2 linear over GF(2^8) for a,b given s
+        # using gmul/ginv from quorum.py
+        a,b = solve(y2,y5,s)  # linear algebra
+        if a==0 or b==0: ok=False; break
+      if ok: keep s
+    # exactly 1 survivor per position
+
+Result key bytes (32):
+  [38,151,68,3,145,30,221,29,213,162,187,19,...]
+
+Decrypt:
+  from Crypto.Cipher import AES
+  nonce,ct,tag = split(vault.enc)
+  AES.new(key,AES.MODE_GCM,nonce=nonce).decrypt_and_verify(ct,tag)
+  -> b'... code: Shaastra{never.zero.is.never.random.c58e} ...'
+
+1080 hours easily brute forced: 32*256*1080 GF ops ~ 8M, seconds.
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{never.zero.is.never.random.c58e}
+
+------------------------------------------------------------------------
+6. REMEDIATION
+------------------------------------------------------------------------
+- Do not reuse Shamir shares across reshares to same adversary set;
+  use proactive secret sharing with share refresh (update shares
+  without exposing key), or encrypt shares per custodian.
+- Two shares must give zero information even after many deals: need
+  fresh independent randomness AND ensure adversary never sees >1
+  deal (forward secrecy) or use different field / threshold.
+- Rate-limit / delete old shares; Meera+Kabir keeping all shares
+  breaks "stale fast" assumption.
+========================================================================

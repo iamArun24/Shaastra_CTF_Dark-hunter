@@ -1,0 +1,128 @@
+========================================================================
+CTF WRITE-UP: osint/Judgment Day (Shaastra)
+========================================================================
+
+Challenge Name : osint/Judgment Day
+Event          : Shaastra
+Points         : 300
+Flag Format    : Shaastra{...}
+OpenCode Model : deepseek-v4.1-flash-free (Session: ses_d766d7ec0ffexAyQLghPlGcXCh)
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+We're hiring, and this resume landed in our inbox. The candidate is a
+little too proud of a project he says he can't talk about. Before we
+call him in, find out what he's actually been building.
+
+Attachment:
+  http://34.14.161.157/uploads?key=ce94c33ad1503f5d54a62cddc1ef69ecfe7d3601d8ae24e9bc893bb51f315531%2Fresume.pdf
+
+------------------------------------------------------------------------
+2. RESUME ANALYSIS
+------------------------------------------------------------------------
+1) Downloaded `resume.pdf` (53,530 bytes) with `curl.exe -sL` and
+   extracted its text using `pymupdf`.
+
+2) Key details found on the resume:
+   - Candidate : Dave Synthmort
+   - Email     : davesynthmort@gmail.com
+   - GitHub    : github.com/Dave-Synthmort
+   - DOB       : Born 29 Aug 1997
+   - Role      : Senior Software Engineer, Cyberdyne Systems Research
+   - NDA Note  : "Backend lead for Project TECHCOM (internal, unreleased):
+                  orchestration and scheduling layer for long-running
+                  autonomous research workloads. Details under NDA."
+
+------------------------------------------------------------------------
+3. GITHUB OSINT & GIT HISTORY INVESTIGATION
+------------------------------------------------------------------------
+1) Queried the GitHub API for user `Dave-Synthmort`:
+   - `https://api.github.com/users/Dave-Synthmort`
+   - `https://api.github.com/users/Dave-Synthmort/repos?per_page=100&sort=updated`
+
+   Found 5 public repositories:
+   - `Dave-Synthmort`
+   - `genesis` ("Goal-pursuing agent orchestrator. Plan, act, reflect, spawn.")
+   - `scheduler-utils`
+   - `raft-lite`
+   - `lsm-kv`
+
+2) Cloned all repositories as bare mirrors (`git clone --quiet --mirror`)
+   to inspect all refs, including pull request refs and full commit
+   history.
+
+3) Inspecting `genesis.git` revealed:
+   - Refs present:
+     - `refs/heads/main` (`a650dbcfc6dede9fc28402552e6bbe09d597fe18`)
+     - `refs/pull/1/head` (`2412d26aec7b3ecdcf8bf1891a80c0d02e03a89d`)
+     - `refs/tags/v0.1.0` (`31f1b441f5b5ae4e10f8aa54929022e253bf45cf`)
+   - Commit `05f9637019691a53b45ddf237b9789287cfd2021` ("rename internal
+     codename TECHCOM -> genesis in public docs") confirmed that `genesis`
+     is the candidate's NDA Project TECHCOM.
+   - `genesis/config.py` defines:
+     `DAY_ZERO = "1997-08-29T02:14:00"` (matching the candidate's birth
+     date, 29 Aug 1997 — Judgment Day).
+   - `genesis/vault.py` (commit `b10cdca90b06ba0ecfd0e7efb80b128a042e602a`)
+     implements a custom secret-sealing scheme for release keys.
+
+4) Inspecting `refs/pull/1/head` (closed unmerged PR #1: "local dev
+   config + settings loader") showed two earlier commits in its history:
+   - `7932ddbc2c6a258b5d9d38d05116d9297cb62faf` ("add local dev config"):
+     Accidentally committed a `.env` file containing:
+       TECHCOM_RELEASE_KEY=sealed:1997082902140000d2a6c0de008849eae297b2ef60329a83ba6c300ea10642924b01e9c36f2d7d0376257c897b13a44d203382ae2da68c471d65bdee1e
+   - `55a22ca54e5cc73f7f16ee9919d75c353f0ff798` ("oops"):
+     Deleted `.env`, leaving the secret intact in the PR's git history.
+
+------------------------------------------------------------------------
+4. UNSEALING THE SECRET
+------------------------------------------------------------------------
+From `genesis/vault.py`, the `sealed:` format works as follows:
+- Hex-decode the payload after `sealed:`:
+  - `nonce` = first 12 bytes
+  - `ct`    = middle ciphertext bytes
+  - `tag`   = last 16 bytes
+- Key derivation:
+  PBKDF2-HMAC-SHA256 with `key.encode()`, salt `b'genesis/techcom'`,
+  200,000 iterations, `dklen=64` -> `enc` (first 32 bytes), `mac` (last 32 bytes).
+- Integrity check:
+  `HMAC-SHA256(mac, nonce + ct)[:16] == tag`
+- Decryption:
+  XOR ciphertext with SHA-256 counter keystream (`SHA256(enc + nonce + ctr_be32)`).
+
+Using the `DDMMYYYY` date key from `DAY_ZERO` / Dave's birth date
+(`29081997`):
+
+Python unseal snippet:
+  import hashlib, hmac
+
+  def _keys(key):
+      k = hashlib.pbkdf2_hmac('sha256', key.encode(), b'genesis/techcom', 200000, dklen=64)
+      return k[:32], k[32:]
+
+  def _stream(enc, nonce, n):
+      out = b''; ctr = 0
+      while len(out) < n:
+          out += hashlib.sha256(enc + nonce + ctr.to_bytes(4, 'big')).digest()
+          ctr += 1
+      return out[:n]
+
+  def unseal(blob, key):
+      raw = bytes.fromhex(blob.removeprefix('sealed:'))
+      nonce, ct, tag = raw[:12], raw[12:-16], raw[-16:]
+      enc, mac = _keys(key)
+      if not hmac.compare_digest(tag, hmac.new(mac, nonce + ct, 'sha256').digest()[:16]):
+          raise ValueError('bad key')
+      return bytes(a ^ b for a, b in zip(ct, _stream(enc, nonce, len(ct)))).decode()
+
+  blob = 'sealed:1997082902140000d2a6c0de008849eae297b2ef60329a83ba6c300ea10642924b01e9c36f2d7d0376257c897b13a44d203382ae2da68c471d65bdee1e'
+  print(unseal(blob, '29081997'))
+
+Output:
+  Shaastra{end.of.the.world.secret}
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{end.of.the.world.secret}
+========================================================================

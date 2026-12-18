@@ -1,0 +1,121 @@
+Shaastra CTF Write-up
+Challenge: Bananino
+Category: Misc / Reverse Engineering
+
+Flag
+Shaastra{k3y_g3n_m4k3s_m3_d1zzy}
+
+Goal
+
+The challenge provides a stripped Linux ELF binary named bananino. The program asks for a license key and prints the flag if the key passes all checks.
+
+The task is not to brute-force the key space. The correct approach is to reverse-engineer the validation logic.
+
+Initial inspection
+
+Run the binary:
+
+    chmod +x bananino
+    ./bananino
+
+The binary prints:
+
+    Enter license key:
+    Invalid key.
+
+Useful strings in the binary include:
+
+    Enter license key:
+    Invalid key.
+    License accepted. Your reward:
+
+The binary is a stripped 64-bit x86-64 ELF, so there are no useful source-level function names. I disassembled the .text section and followed the code called after fgets().
+
+Validation checks
+
+The input is read into a buffer and the trailing newline is removed with strcspn(). The input must have exactly 12 characters.
+
+Each character must satisfy this condition in the helper function:
+
+    if (c <= 0x40) {
+        if (c <= 0x2f || c > 0x39)
+            reject;
+    } else if (c > 0x5a) {
+        reject;
+    }
+
+This means every character must be one of:
+
+    0-9
+    A-Z
+
+The next loop checks 11 adjacent character pairs. In the disassembly, the first character of the pair is multiplied by 3, then the next character is added. The result must match an 11-byte constant stored in .rodata.
+
+In mathematical form, for characters x[0] through x[11]:
+
+    3*x[i] + x[i+1] = target[i]  (mod 256)
+
+The target bytes are:
+
+    29 ef 35 eb 49 2c e6 1b ea 31 24
+
+The binary also XORs all 12 input characters together. The result must be 9:
+
+    x[0] XOR x[1] XOR ... XOR x[11] = 9
+
+Recovering the key
+
+The adjacent-character equations can be solved from a possible first byte. Rearranging gives:
+
+    x[i+1] = target[i] - 3*x[i]  (mod 256)
+
+There are only 256 possible first-byte values. For each one, generate the remaining 11 bytes using the recurrence. Keep only candidates where:
+
+1. Every byte is an uppercase letter or digit.
+2. The XOR of all 12 bytes equals 9.
+
+The solver script was:
+
+    target = bytes.fromhex("29ef35eb492ce61bea3124")
+
+    def allowed(c):
+        return (ord('0') <= c <= ord('9')) or (ord('A') <= c <= ord('Z'))
+
+    solutions = []
+
+    for first in range(256):
+        key = [first]
+
+        for value in target:
+            key.append((value - 3 * key[-1]) % 256)
+
+        if not all(allowed(c) for c in key):
+            continue
+
+        checksum = 0
+        for c in key:
+            checksum ^= c
+
+        if checksum == 9:
+            solutions.append(bytes(key))
+
+    for solution in solutions:
+        print(solution.decode())
+
+The only valid result was:
+
+    R3V3RS3M4NGO
+
+Running the binary
+
+Pass the recovered key to the program:
+
+    printf 'R3V3RS3M4NGO\n' | ./bananino
+
+Output:
+
+    Enter license key: License accepted. Your reward: Shaastra{k3y_g3n_m4k3s_m3_d1zzy}
+
+Final answer
+
+    Shaastra{k3y_g3n_m4k3s_m3_d1zzy}

@@ -1,0 +1,97 @@
+Shaastra CTF - Maze_puzzle Write-up
+
+Challenge
+---------
+Service: 34.14.161.157:5002
+Flag format: Shaastra{...}
+
+The service accepts one movement at a time:
+
+    w = up
+    s = down
+    a = left
+    d = right
+
+It responds with messages such as:
+
+    Blocked by a wall.
+    Moved. (exits: N)
+
+Some directions are dangerous, so I did not blindly explore them in one
+session. I used separate TCP connections to test each candidate prefix. A
+fresh connection gives the same deterministic maze, which makes this safe.
+
+Initial probing
+---------------
+The initial response was:
+
+    Start. (exits: 1)
+    Move>
+
+I tested w, s, a, and d independently from the start. The results were:
+
+    w -> Blocked by a wall.
+    s -> Blocked by a wall.
+    a -> Blocked by a wall.
+    d -> Moved. (exits: 2)
+
+Therefore, the first move is d.
+
+I continued the same process. For every known-safe prefix, I replayed the
+prefix in a fresh connection and tested each next direction. A move was kept
+only when the server replied with Moved. A wall response was discarded, and
+a terminating response was also discarded.
+
+A short example of the discovered path:
+
+    d       -> Moved. (exits: 2)
+    dd      -> Moved. (exits: 2)
+    dds     -> Moved. (exits: 2)
+    ddss    -> Moved. (exits: 3)
+
+The complete safe route was:
+
+    ddssssddddddssddddssssss
+
+This route contains 24 moves. Sending it to the service reaches the exit.
+
+Useful Python probing approach
+------------------------------
+If netcat is unavailable, the service can be queried with Python sockets:
+
+    import socket
+
+    def try_path(path):
+        s = socket.create_connection(("34.14.161.157", 5002), 10)
+        s.settimeout(1)
+        data = b""
+        try:
+            while b"Move> " not in data:
+                data += s.recv(4096)
+        except Exception:
+            pass
+
+        for move in path:
+            s.sendall((move + "\n").encode())
+
+        try:
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        except Exception:
+            pass
+
+        s.close()
+        return data.decode(errors="replace")
+
+    print(try_path("ddssssddddddssddddssssss"))
+
+The important point is to replay every candidate path from the start in a
+new connection. This avoids losing the only live run when testing a bad
+branch.
+
+Final flag
+----------
+Shaastra{y0u_3sc4p3d_th3_gl4d3_n0w_run_m4z3_runn3r}

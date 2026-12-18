@@ -1,0 +1,73 @@
+Shaastra CTF 2027 - Git History Challenge Write-up
+
+Flag: Shaastra{m@ster_!n_g1t_commit}
+
+1. Download and extract the archive
+
+The supplied URL downloads small_folder.zip. After extraction, the repository is inside the gitquestion directory.
+
+Commands:
+
+    wget '<DOWNLOAD_URL>' -O small_folder.zip
+    unzip small_folder.zip
+    cd gitquestion
+
+2. Check the current repository state
+
+The current branch was master. The working tree only showed msg.txt, and its latest content did not contain the complete flag.
+
+    git status
+    git branch -a
+    git show-ref
+
+The repository had two local branches:
+
+    master -> 7aa8173
+    side   -> f1d52f5
+
+3. Inspect the complete history
+
+The normal git log showed ten commits on master and one additional commit on the side branch.
+
+    git log --all --decorate --graph --oneline
+
+The important commits were:
+
+- fourth commit, authored by ster_!n
+  msg.txt contained:
+  "This Commit helps you find 2nd part of flag"
+
+- seventh commit
+  msg.txt temporarily contained:
+  "Here is the flag for you: Shaastra{m@"
+
+- side branch, commit message "last commit"
+  flag.txt contained:
+  "And here is the last part: _g1t_commit}"
+
+4. Reconstruct the flag
+
+The seventh commit gives the beginning:
+
+    Shaastra{m@
+
+The fourth commit says it helps find the second part. Its author name is:
+
+    ster_!n
+
+The side branch contains the final part:
+
+    _g1t_commit}
+
+Joining the three pieces gives:
+
+    Shaastra{m@ster_!n_g1t_commit}
+
+5. Useful commands for verification
+
+    git log --all --patch
+    git show 90336447b9f0a9973c7a6a642d4aa0bfef1dc278
+    git show 5f1fc3655e07e2844f63f34623cec417301bc118
+    git show side
+
+The key lesson is to inspect every branch with --all and review older file versions, because the current working-tree content had already removed the flag fragments.

@@ -1,0 +1,113 @@
+========================================================================
+CTF WRITE-UP: web/Laggy Tetris (Shaastra)
+========================================================================
+
+Challenge Name : web/Laggy Tetris
+Event          : Shaastra
+Flag Format    : Shaastra{...} (static per deploy)
+Cabinet        : http://34.14.161.157:8081
+Source Chat    : https://grok.com/share/c2hhcmQtNA_1e38cee9-a43f-4e50-8d3b-a3d527c1ff3c
+Solver Files   : tet.py (Game + recover + solve), run script (urllib)
+OpenCode Ref   : ses_d76674517ffeYyiyHYhlHWWQnj, ses_d7635a20affeDZgoQtPPRq0kHT
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+Laggy cabinet needs a bot. Clear 50 lines before timeout through a
+2-second lag link.
+
+  POST /api/start {} -> {token, deal, scores, window_ms:2000,
+                         max_windows:15, target_lines:50, max_actions:64}
+  POST /api/play {token, windows:[...]} -> {status, lines, windows,
+                         board[20], cur, cur_kind, reason?, flag?}
+
+Rules (engine/src/lib.rs):
+  10x20, IJLOSTZ, SRS, 7-bag, TARGET=50, WINDOWS=15, ACTIONS=64,
+  GARBAGE_EVERY=2 (9x'#'+hole after every 2nd window).
+
+Win -> {"status":"won","flag":"..."}.
+
+------------------------------------------------------------------------
+2. THIS RUN (18 Dec 2026 15:39:18 GMT)
+------------------------------------------------------------------------
+/api/start response:
+  scores [1334936347781975, 1163914271631315, 3023358500191070, 2765833679544359]
+  deal   IJOTSLZLSZTIJOTLIJSOZSLTOIZJTZJLSOILZJOTSI
+  date   Fri, 18 Dec 2026 15:39:18 GMT
+  date-issued_ms -438.0  (server clock ~0.4s behind Date header)
+
+Script:
+  import json, time, urllib.request, email.utils, urllib.error
+  from tet import *
+  BASE='http://34.14.161.157:8081'
+  st,date = req('/api/start', {})
+  s0,s1 = recover(st['scores'])       # xorshift128+ seed from 4 leaks
+  g0 = Game(s0,s1)
+  assert PIECES[g0.kind]+''.join(...) == st['deal']
+  windows,g = solve(s0,s1)            # local El-Tetris search
+  # wait until need=len(windows)*2000-300 ms elapsed (425 Too Early avoid)
+  req('/api/play', {'token':st['token'],'windows':windows})
+
+Timing:
+  recovered 0.51s
+  deal match True
+  SOLVE 18.27s -> won 51 lines, nw 8
+  replay won 51
+  submit elapsed~ 18352ms, windows 8
+  server: {'status':'won','lines':51,'windows':7,'cur_kind':'I',
+           'flag':'Shaastra{n3v3r_g0nn4_g1v3_y0u_4n_I_p13c3}'}
+
+Per-window local progress:
+  w01 acts=63 lines=6  status=playing q=25
+  w02 acts=60 lines=11 status=playing q=9
+  w03 acts=62 lines=18 status=playing q=1
+  w04 acts=60 lines=23 status=playing q=0
+  w05 acts=61 lines=32 status=playing q=5
+  w06 acts=63 lines=38 status=playing q=3
+  w07 acts=62 lines=45 status=playing q=2
+  w08 acts=62 lines=51 status=won    q=0
+
+Note windows=7 on server vs 8 submitted (last window won mid-way,
+end_window not counted). Retry loop handles 425 Too Early with
+sleep 0.7s, max 10 attempts.
+
+------------------------------------------------------------------------
+3. WHY IT WORKS (VULN)
+------------------------------------------------------------------------
+Game::new(seed):
+  scores = [rng.next()>>12 x4]   # top 52 bits leaked as high-scores
+  queue  = 6x bag(rng)           # 42-piece deal
+  future = bag(rng) on demand + rng.below(10) garbage holes
+
+xorshift128+ next(): s1^=s1<<23; s=[s0, s1^s0^(s1>>18)^(s0>>5)];
+return s1+s0. below(n)=((next()>>11)*n)>>53.
+
+recover(scores): Z3 over s0,s1 with 4 truncated outputs + 42 deal
+permutation constraints (Fisher-Yates swaps). 0.5s. Verified by
+re-simulating deal match.
+
+solve(s0,s1): deterministic replay + El-Tetris heuristic
+(-4.5*height +3.4*cleared -3.2*rowTrans -9.3*colTrans -7.9*holes
+ -3.3*wells), BFS placements with SRS, 64-act budget, garbage-exact
+simulation. 18s for 8 windows, 51 lines.
+
+Lag handling: token = nonce.issued_ms.sig, seed=HMAC(seed|body)[:16].
+History immutable (409 on change). Client waits need=windows*2000-300ms
+using Date header + local clock, then POSTs full history once.
+
+------------------------------------------------------------------------
+4. FLAG
+------------------------------------------------------------------------
+Shaastra{n3v3r_g0nn4_g1v3_y0u_4n_I_p13c3}
+
+Server reply:
+{'cur_kind': 'I', 'flag': 'Shaastra{n3v3r_g0nn4_g1v3_y0u_4n_I_p13c3}',
+ 'lines': 51, 'status': 'won', 'windows': 7}
+
+------------------------------------------------------------------------
+5. REMEDIATION
+------------------------------------------------------------------------
+- Never expose raw RNG outputs. Separate display scores from game RNG.
+- Use CSPRNG for pieces/garbage or commit-reveal bags.
+- Per-team flag already static here; keep TOKEN_SECRET secret.
+========================================================================

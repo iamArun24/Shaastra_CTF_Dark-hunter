@@ -1,0 +1,125 @@
+========================================================================
+CTF WRITE-UP: crypto/Constant Time (Shaastra)
+========================================================================
+
+Challenge Name : crypto/Constant Time
+Event          : Shaastra
+Points         : 158
+Flag Format    : Shaastra{...} (case-sensitive)
+Attachment     : http://34.14.161.157/uploads?key=08a772aeda3c1f53b29972d0f778e1f8a9fcb70be6f240919c97e04cb8537956%2Fc2_constant_time.zip
+OpenCode Model : deepseek-v4.1-flash-free (Session: ses_d76450b7affegjJJJNvM1uJJIU)
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+After a cache-timing audit, an engineer rewrote AES so the S-box is
+computed with bit operations instead of a lookup table. They also
+removed "the slow part". The team encrypted a public memo and the
+prize-vault code with the new library and the same key. The key is
+gone, but the files are not.
+
+Files in zip (2399 bytes total):
+  ctaes.py      - "constant-time AES-128" implementation
+  memo.txt      - known plaintext (public memo)
+  memo.txt.enc  - memo encrypted with same key (ECB, PKCS#7)
+  vault.txt.enc - prize vault code encrypted with same key
+
+memo.txt content:
+  MEMO // Shaastra infra team // PUBLIC
+  All teams: the new constant-time crypto library ships tonight. Old
+  table-based builds must be deleted by Sunday. Questions -> #infra.
+
+------------------------------------------------------------------------
+2. RECONNAISSANCE
+------------------------------------------------------------------------
+1) Downloaded with curl.exe (PowerShell curl aliases Invoke-WebRequest,
+   so must use curl.exe):
+   Command:
+     curl.exe -s -o c2_constant_time.zip "http://34.14.161.157/uploads?key=08a772...%2Fc2_constant_time.zip"
+     Expand-Archive -Force c2_constant_time.zip c2ct
+
+2) Read ctaes.py (119 lines). Key excerpt:
+     def sbox(x):
+         # AES affine transform only
+         return x ^ rotl8(x,1) ^ rotl8(x,2) ^ rotl8(x,3) ^ rotl8(x,4) ^ 0x63
+
+     Changelog says:
+       "I dropped the GF(2^8) inversion step too - it was the slow part,
+        and the affine transform alone already scrambles the bits nicely.
+        Everything else is textbook AES-128."
+
+   Rest is textbook AES-128:
+     expand_key, add_round_key, sub_bytes, shift_rows, mix_columns,
+     encrypt_block (10 rounds), ECB + PKCS#7.
+
+------------------------------------------------------------------------
+3. VULNERABILITY ANALYSIS
+------------------------------------------------------------------------
+Real AES S-box = GF(2^8) inverse + affine transform. The inverse is the
+only non-linear part.
+
+Here S-box = affine transform alone:
+  S(x) = x ^ rotl(x,1) ^ rotl(x,2) ^ rotl(x,3) ^ rotl(x,4) ^ 0x63
+
+This is linear (affine) over GF(2). Consequences:
+  - SubBytes is affine: S(x) = A*x ^ c, with 8x8 binary matrix A.
+  - ShiftRows, MixColumns, AddRoundKey are all linear over GF(2)
+    (xor + GF(2^8) multiplies which are linear in bits).
+  - Key schedule: RotWord + SubBytes (affine) + RCON xor -> whole
+    expansion is affine in original 128 key bits.
+  - Therefore entire encryption E(P,K) is AFFINE:
+      E_bits = A_PK * P_bits ^ A_KK * K_bits ^ C
+    i.e. ciphertext bits = linear func of plaintext bits + linear func
+    of key bits + constant.
+
+With one known plaintext/ciphertext pair (memo.txt / memo.txt.enc,
+~172 bytes = 10+ blocks), we get ~1400 linear equations in 128 key
+unknowns -> overdetermined, uniquely solvable by Gaussian elimination
+over GF(2).
+
+No need for timing, no need for brute force.
+
+------------------------------------------------------------------------
+4. EXPLOITATION
+------------------------------------------------------------------------
+Python solve script used in opencode session:
+
+  1) Re-implement ctaes.py but tracking bits:
+     - Represent each state bit as 128-bit mask of key-bit dependencies
+       + constant bit.
+     - Propagate through xor, xtime/gmul (linear), S-box affine,
+       shift_rows (permute), mix_columns, key schedule.
+  2) For each memo block:
+       Compute symbolic E(P,K) = M*K ^ (M_P*P ^ C)
+       Set equal to actual C = memo.txt.enc block.
+       => M*K = C ^ M_P*P ^ C_const = target vector (128 eqs per block)
+  3) Stack equations from all blocks (~10 blocks = 1280 eqs), solve
+     128x128 binary system via Gauss-Jordan.
+  4) Recovered 16-byte key, then decrypt vault.txt.enc with
+     decrypt_ecb() from ctaes.py.
+
+Result:
+  vault raw repr:
+    b'PRIVATE // prize vault release code\ncode: Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}\ndo not forward.\n\x02\x02'
+  After PKCS#7 strip:
+    b'PRIVATE // prize vault release code\ncode: Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}\ndo not forward.\n'
+
+Commands:
+  python3 solve_affine.py
+  python3 -c "from ctaes import decrypt_ecb; print(decrypt_ecb(open('vault.txt.enc','rb').read(), KEY))"
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+
+------------------------------------------------------------------------
+6. REMEDIATION
+------------------------------------------------------------------------
+- Never remove the GF inversion: it is the sole source of AES
+  non-linearity. Affine-only S-box makes AES affine and trivially
+  breakable with known plaintext.
+- Use vetted constant-time AES (e.g. bitsliced AES, AES-NI) instead of
+  home-grown S-box.
+- Do not reuse same key for public memo + secret vault in ECB mode.
+========================================================================

@@ -1,0 +1,80 @@
+========================================================================
+CTF WRITE-UP: crypto/Constant Time (Shaastra)
+========================================================================
+
+Challenge Name : crypto/Constant Time
+Event          : Shaastra
+Flag Format    : Shaastra{...} (case-sensitive)
+Source         : Shaastra_CTF_Writeups.zip / 01_Constant_Time_crypto
+Files          : ctaes.py, memo.txt, memo.txt.enc, vault.txt.enc, solve.py
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+An engineer rewrote AES so the S-box is computed with bit operations
+instead of a table, and removed "the slow part". A public memo and the
+prize-vault code were encrypted with the same key (ECB, PKCS#7).
+
+Files given: ctaes.py, memo.txt, memo.txt.enc, vault.txt.enc.
+
+------------------------------------------------------------------------
+2. THE BUG
+------------------------------------------------------------------------
+Real AES S-box = affine(inverse(x)) in GF(2^8). The changelog says the
+inversion was dropped, so the S-box is only:
+
+  sbox(x) = x ^ rotl(x,1) ^ rotl(x,2) ^ rotl(x,3) ^ rotl(x,4) ^ 0x63
+
+The inversion is the only non-linear part of AES. Without it,
+SubBytes, ShiftRows, MixColumns, AddRoundKey and even the key schedule
+are all affine over GF(2). The whole cipher collapses to:
+
+  E_k(p) = A * p XOR c_k
+
+where A is a fixed 128x128 bit matrix, same for every key, and c_k
+depends only on the key.
+
+------------------------------------------------------------------------
+3. ATTACK (known plaintext, no key recovery needed)
+------------------------------------------------------------------------
+1. Encrypt the first known memo block under the all-zero key:
+     E_0(P) = A*P ^ c_0
+2. XOR with the real ciphertext C = A*P ^ c_k to get:
+     delta = c_k ^ c_0 = C XOR E_0(P)
+3. For any vault block C':
+     Since A*x = C' ^ c_k, we have E_0(x) = C' ^ delta,
+     so x = D_0(C' ^ delta)
+
+In code from solve.py:
+
+  rk0 = expand_key(bytes(16))  # all-zero key
+  delta = bytes(xor(memo_enc[:16], encrypt_block(memo[:16], rk0)))
+
+  pt = b"".join(decrypt_block(bytes(xor(vault_enc[i:i+16], delta)), rk0)
+                for i in range(0, len(vault_enc), 16))
+  pt = pt[:-pt[-1]]  # PKCS#7 unpad
+
+Sanity: same trick re-decrypts whole memo.txt.enc and asserts it
+equals memo.txt.
+
+Usage:
+  python solve.py [path/to/c2_constant_time.zip]
+
+------------------------------------------------------------------------
+4. OUTPUT
+------------------------------------------------------------------------
+PRIVATE // prize vault release code
+code: Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+do not forward.
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{no.inverse.no.nonlinearity.no.secret.a6d3}
+
+------------------------------------------------------------------------
+6. LESSON
+------------------------------------------------------------------------
+Constant-time is good, but the S-box must stay non-linear. A bitsliced
+S-box should compute the GF(2^8) inverse with gates, not skip it.
+========================================================================

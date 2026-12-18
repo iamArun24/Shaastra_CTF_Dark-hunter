@@ -1,0 +1,130 @@
+Shaastra CTF - Scan Mania Write-up
+
+Flag: Shaastra{Th!s_1s_the_fl@g}
+
+1. Download and extract the disk image
+
+The supplied archive was diskkkk.zip. After extraction, it contained a 100 MiB disk image named diskkkk.img.
+
+Commands:
+
+    wget '<DOWNLOAD_URL>' -O disk.zip
+    unzip disk.zip
+    file diskkkk.img
+
+The image was identified as an MBR disk with one Linux partition:
+
+    Partition start sector: 2048
+    Partition type: Linux
+    Filesystem: ext4
+
+2. Extract the ext4 partition
+
+Loop mounting was unavailable in the sandbox, so the partition was extracted directly using its start sector.
+
+    dd if=diskkkk.img of=part.img bs=512 skip=2048 count=202752 status=none
+    file part.img
+    blkid part.img
+
+The result was an ext4 filesystem image.
+
+3. Inspect the filesystem
+
+The filesystem root contained four directories:
+
+    Desktop
+    Documents
+    Music
+    Pictures
+
+Using debugfs, the directories were recovered without mounting the image:
+
+    mkdir recovered
+    debugfs -R 'rdump /Desktop recovered' part.img
+    debugfs -R 'rdump /Documents recovered' part.img
+    debugfs -R 'rdump /Music recovered' part.img
+    debugfs -R 'rdump /Pictures recovered' part.img
+
+Recovered files included:
+
+Desktop:
+    a.out
+    adder.exe
+    notasecret.sh
+
+Documents:
+    funnyspeech.txt
+    my diary.txt
+    oishimono ga tabetayi.txt
+
+Music:
+    Mzg1ODMxNTIzMzg1ODM3_JzthsfvUY24.MP3
+
+Pictures:
+    window.png
+    flag
+
+4. Eliminate the decoys
+
+The shell script only printed random motivational quotes.
+
+The ELF binary printed "Hello World".
+
+The Windows executable was a simple addition program. Its strings included:
+
+    Enter two decimal numbers less than 1000000000
+    Sum of two numbers is
+
+The text files contained ordinary speech, diary, and cookie-recipe content.
+
+The MP3 was a Rick Astley song, so it was a rickroll clue rather than the flag. Its filename looked like an encoded string, but decoding it did not produce the flag.
+
+5. Inspect the image metadata
+
+The files named window.png and flag were actually HEIF images despite their names.
+
+    file window.png
+    file flag
+
+The window.png image contained a long Base64 string in its metadata. The string was:
+
+    Vm14U1MySXlSa2RpUm14VllXdEtjVmxzVmxwTk1WcHlXa2MxYUZJd01UUlVNR2h2WVcxU05rMUVhejA9
+
+It had to be decoded repeatedly with Base64.
+
+Python example:
+
+    import base64
+
+    value = 'Vm14U1MySXlSa2RpUm14VllXdEtjVmxzVmxwTk1WcHlXa2MxYUZJd01UUlVNR2h2WVcxU05rMUVhejA9'
+    for _ in range(5):
+        value = base64.b64decode(value + '=' * ((-len(value)) % 4)).decode()
+        print(value)
+
+The final decoded text was:
+
+    Shaastra{Th!s_1s
+
+6. Decode the flag image
+
+The file named flag was also a HEIF image. It could be converted with libheif:
+
+    heif-convert flag flag.jpg
+
+The converted image contained handwritten text:
+
+    _the_fl@g}
+
+7. Combine both parts
+
+The Base64 chain from window.png provided:
+
+    Shaastra{Th!s_1s
+
+The flag image provided:
+
+    _the_fl@g}
+
+Combining them gives the final flag:
+
+    Shaastra{Th!s_1s_the_fl@g}

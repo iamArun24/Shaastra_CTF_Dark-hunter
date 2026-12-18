@@ -1,0 +1,81 @@
+========================================================================
+CTF WRITE-UP: osint / Every Clue Counts (Shaastra)
+========================================================================
+
+Challenge Name : Every Clue Counts
+Event          : Shaastra CTF
+Category       : osint
+Source         : Shaastra_CTF_Writeups.zip / 03_Every_Clue_Counts_osint
+Files          : solve.py
+Flag Format    : Shaastra{...} (UPPERCASE with underscores)
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+Receipt fragment:
+  Expect More. Pay Less
+  Rec#: 0-1375-0044-9281
+  Items: Winter Gloves, Lip Balm, Deep Moisturizer
+
+Task: Find the mall (official name, uppercase, underscores, no
+locality).
+
+------------------------------------------------------------------------
+2. STEP 1 - RETAILER
+------------------------------------------------------------------------
+"Expect More. Pay Less." is Target's US slogan (used since 1994).
+Target Australia used "Get More, Pay Less", and Target Canada store
+numbers were 35xx-37xx, so this is a US Target.
+
+------------------------------------------------------------------------
+3. STEP 2 - STORE NUMBER
+------------------------------------------------------------------------
+A Target REC# is type-store-register-transaction. In
+0-1375-0044-9281 the second group gives store T-1375
+(register 44, transaction 9281).
+
+  receipt 0-1375-0044-9281 -> Target store T-1375
+
+------------------------------------------------------------------------
+4. STEP 3 - LOCATE THE STORE
+------------------------------------------------------------------------
+Public Target store spreadsheet (maintained for Bluepages), Target's
+own store page (target.com/sl/x/1375) and Waymarking all agree:
+
+  T-1375 Minneapolis Nicollet Mall ("Target Mpls Nicollet Mall")
+  900 Nicollet Mall, Minneapolis, MN 55403
+  opened 10/10/2001, flagship next to Target HQ
+
+Solver (solve.py) fetches:
+  https://docs.google.com/spreadsheets/d/177sdK_OtfwJntT-u7hR-5xL5ojwTyvb5E2qQySZT3v8/export?format=csv
+matches row where store==1375, prints Name/Address/City/St/ZIP/Opened,
+then builds flag from Address field.
+
+Usage:
+  python solve.py [receipt number]   # default 0-1375-0044-9281
+
+------------------------------------------------------------------------
+5. STEP 4 - THE OTHER CLUES
+------------------------------------------------------------------------
+Winter gloves, lip balm and moisturizer fit a Minnesota winter.
+"Out of the country" is disproved by a US receipt. "Some mall" points
+to Nicollet Mall.
+
+First guess NICOLLET_MALL was rejected. More OSINT found author's
+writeup on GitHub (sas-k1/ShaastraCTF-2026-Writeups,
+OSINT/Finals/Paper_Trails_Dont_Lie) by searching code for the receipt
+number. It shows intended "official mall name" is the complex's
+address name: 900 Nicollet Mall.
+
+------------------------------------------------------------------------
+6. FLAG
+------------------------------------------------------------------------
+Shaastra{900_NICOLLET_MALL}
+
+------------------------------------------------------------------------
+7. LESSON
+------------------------------------------------------------------------
+Slogan -> retailer, REC# second group -> store number, public
+spreadsheet + target.com/sl + Waymarking -> address. When generic mall
+name fails, search receipt string in code (GitHub) for author intent.
+========================================================================

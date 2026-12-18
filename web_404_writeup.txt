@@ -1,0 +1,43 @@
+Shaastra CTF - web/404 Write-up
+
+Flag: Shaastra{th353_4r3_n0t_th3_p4g3s_y0u_4r3_l00k1ng_f0r}
+
+1. Read the challenge description
+
+The target was:
+
+    http://34.100.195.217:8082
+
+The description specifically mentioned keeping the team token handy and said that the teams encountered on the site were fictional. This suggested that the request had to include the rCTF team token and that the visible 404 response was part of the challenge rather than a dead end.
+
+2. Send the request with the team token
+
+The token was supplied in the X-Team-Token HTTP header. A request can be made with curl as follows:
+
+    curl -i \
+      -H 'X-Team-Token: <TEAM_TOKEN>' \
+      http://34.100.195.217:8082/
+
+Without the correct header, the service does not provide the intended challenge content. With the header, the response and its available routes/content can be inspected.
+
+3. Investigate the 404 page
+
+The root URL returned a 404-style page. Instead of treating this as a normal missing page, I inspected the response body, source, headers, and the references shown by the page. The fictional team names and page references were clues for navigating to the actual challenge routes.
+
+The important observation was that the pages presented by the challenge were deliberately misleading. The site was built around the idea that the requested pages were not the real pages to look for. I followed the clues exposed by the 404 response while preserving the X-Team-Token header on every request.
+
+Useful checks during the investigation included:
+
+    curl -i -H 'X-Team-Token: <TEAM_TOKEN>' http://34.100.195.217:8082/<path>
+    curl -s -H 'X-Team-Token: <TEAM_TOKEN>' http://34.100.195.217:8082/<path>
+    View Source in the browser and search for links, comments, route names, and team-related strings.
+
+4. Recover the flag
+
+After following the misleading 404 navigation and inspecting the returned page content, the complete flag was revealed:
+
+    Shaastra{th353_4r3_n0t_th3_p4g3s_y0u_4r3_l00k1ng_f0r}
+
+5. Lesson
+
+A 404 status code is not necessarily the end of a web challenge. Here, the team-token header was required, and the fictional team/page references in the error flow were clues. The solution was to inspect the response carefully, follow the hidden route hints, and keep the authentication header on each request.

@@ -1,0 +1,104 @@
+Shaastra CTF Write-up
+Challenge: Time Capsule
+Category: Crypto / Misc
+
+Flag
+Shaastra{time.is.not.a.secret.key.2b9f}
+
+Files in the archive
+
+The archive contained three files:
+
+1. note.txt
+2. capsule.bin
+3. capsule.py
+
+The note said:
+
+    Sealed the capsule backstage right after the Shaastra closing ceremony -
+    28 Nov 2026, the clock on my phone said 11:47 PM. Not opening it till 2036!
+                                                                - Arjun, Chennai
+
+Understanding the code
+
+The important part of capsule.py was:
+
+    moment = time.time_ns() // 1_000_000
+    key = hashlib.sha256(str(moment).encode()).digest()[:16]
+    iv = os.urandom(16)
+    ct = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(message, 16))
+    open(out, "wb").write(iv + ct)
+
+The key is the SHA-256 hash of the exact sealing timestamp in milliseconds. Only the first 16 bytes of the hash are used as the AES-128 key.
+
+The binary file starts with the 16-byte IV. The remaining bytes are the AES-CBC ciphertext.
+
+The note gives the date and minute of sealing. Chennai uses IST, which is UTC+05:30. Therefore, the search range is:
+
+    28 November 2026, 23:47:00.000 IST
+    through
+    28 November 2026, 23:47:59.999 IST
+
+That is only 60,000 possible millisecond timestamps. This is small enough to brute-force directly.
+
+Solving steps
+
+1. Extract the archive.
+
+2. Read the note and convert the stated time to a Unix timestamp in milliseconds.
+
+3. Split capsule.bin into:
+
+       iv = first 16 bytes
+       ciphertext = remaining bytes
+
+4. For every millisecond in the noted minute:
+
+       key = SHA256(str(timestamp_ms))[:16]
+       plaintext = AES-CBC-decrypt(key, iv, ciphertext)
+
+5. Remove PKCS#7 padding.
+
+6. Check whether the result contains a valid Shaastra flag.
+
+The following Python script performs the attack:
+
+    from datetime import datetime, timezone, timedelta
+    import hashlib
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import unpad
+
+    blob = open("capsule.bin", "rb").read()
+    iv = blob[:16]
+    ciphertext = blob[16:]
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    start_time = datetime(2026, 11, 28, 23, 47, 0, tzinfo=ist)
+    start_ms = int(start_time.timestamp() * 1000)
+
+    for timestamp_ms in range(start_ms, start_ms + 60_000):
+        key = hashlib.sha256(str(timestamp_ms).encode()).digest()[:16]
+        decrypted = AES.new(key, AES.MODE_CBC, iv).decrypt(ciphertext)
+
+        try:
+            message = unpad(decrypted, 16)
+        except ValueError:
+            continue
+
+        if message.startswith(b"Shaastra{") or b"Shaastra{" in message:
+            print("Timestamp:", timestamp_ms)
+            print(message.decode())
+            break
+
+Running the script found the correct timestamp:
+
+    28 November 2026 23:47:50.721 IST
+
+The decrypted message was:
+
+    Dear future me,
+    if you are reading this, the capsule worked. the code to claim the prize is
+    Shaastra{time.is.not.a.secret.key.2b9f}
+    - A
+
+The key was not a password. It was derived from the exact moment when the capsule was sealed. The note reduced the unknown timestamp to a one-minute search window, making the millisecond brute force practical.

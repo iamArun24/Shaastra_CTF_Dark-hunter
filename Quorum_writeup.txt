@@ -1,0 +1,110 @@
+Shaastra CTF - Quorum Write-up
+
+Challenge
+---------
+The vault key is shared between five custodians using a 3-of-5 Shamir Secret
+Sharing scheme. Only Meera's and Kabir's historical shares are available.
+
+Files in the archive:
+
+    quorum.py
+    shares_meera.csv
+    shares_kabir.csv
+    vault.enc
+
+The available shares are:
+
+    Meera:  x = 2
+    Kabir:  x = 5
+
+The shares are regenerated every hour, but the vault key remains unchanged.
+
+Code review
+-----------
+The important part of quorum.py is:
+
+    coeffs = [byte] + [1 + secrets.randbelow(255)
+                       for _ in range(THRESHOLD - 1)]
+
+For each key byte, the polynomial is:
+
+    f(x) = k + a*x + b*x^2
+
+where:
+
+    k = the secret key byte
+    a and b are random values in the range 1..255
+
+The implementation guarantees that both a and b are never zero.
+
+Normally, two shares reveal nothing about k. However, the same k is reused
+across all hourly deals. For every possible candidate k, the two observed
+shares at x=2 and x=5 uniquely determine a and b. An incorrect candidate will
+occasionally produce a=0 or b=0, which is forbidden by the implementation.
+
+After enough historical deals, only the real key byte remains possible.
+
+Recovering one key byte
+-----------------------
+For each hour, let:
+
+    y2 = f(2)
+    y5 = f(5)
+
+Then in GF(2^8):
+
+    y2 ^ k = 2*a ^ 4*b
+    y5 ^ k = 5*a ^ (5*5)*b
+
+The multiplication is finite-field multiplication using the AES polynomial
+0x11b. Solving this 2x2 system gives a and b for every candidate k.
+
+A candidate is accepted only if both calculated coefficients are nonzero for
+all historical hours.
+
+There were 1080 common hourly deals. Filtering all 256 candidates for each
+of the 32 key bytes produced exactly one candidate per byte.
+
+Recovered AES key:
+
+    26974403911edd1dd5a2bbbe529716838a31412a8ecc058df622e15d4d327a23
+
+Decryption
+----------
+The vault format is defined as:
+
+    nonce (12 bytes) + GCM tag (16 bytes) + ciphertext
+
+Using AES-GCM with the recovered 32-byte key successfully decrypts vault.enc.
+
+A compact solver outline is:
+
+    for each byte position:
+        candidates = []
+        for k in range(256):
+            valid = True
+            for every common hour:
+                solve for a and b in GF(256)
+                if a == 0 or b == 0:
+                    valid = False
+                    break
+            if valid:
+                candidates.append(k)
+
+        assert len(candidates) == 1
+        key += candidates[0]
+
+Then decrypt with:
+
+    AES.new(key, AES.MODE_GCM, nonce=blob[:12])
+    decrypt_and_verify(blob[28:], blob[12:28])
+
+The decrypted vault contents were:
+
+    PRIZE VAULT // release code
+    code: Shaastra{never.zero.is.never.random.c58e}
+    Change the code after the ceremony.
+
+Final flag
+----------
+Shaastra{never.zero.is.never.random.c58e}

@@ -1,0 +1,103 @@
+========================================================================
+CTF WRITE-UP: Torsion - Befunge-93 flag checker (Shaastra)
+========================================================================
+
+Challenge Name : Torsion
+Event          : Shaastra CTF
+Category       : misc / rev (hard) - Befunge-93
+Source         : Shaastra_CTF_Writeups.zip / 02_Torsion_rev
+Files          : torsion.bf / torsion.zip, solve.py
+Flag Format    : Shaastra{...}
+
+------------------------------------------------------------------------
+1. CHALLENGE DESCRIPTION
+------------------------------------------------------------------------
+A flag checker written in Befunge-93 on an 80x25 torus, with the
+reference interpreter. "Patching it is up to you. It might not like
+that."
+
+------------------------------------------------------------------------
+2. READING THE PROGRAM
+------------------------------------------------------------------------
+Lines 10, 12 and 17 run right-to-left, so they are easiest to read
+reversed. An instruction trace of the real interpreter was used to
+confirm every step.
+
+Grid cells on row 4 act as variables:
+  (1,4) = k step counter
+  (2,4) = s state
+  (3,4) = v last value
+  (6,4) = i index
+
+Input: exactly 32 characters go to row 1 (x=1..32). A 33rd character
+sets a failure flag.
+
+Scrambler: 128 steps (4 passes over the buffer). For step k, i=k%32:
+  t = (s + 3*i + k//32) % 79
+  row = 6, 7 or 9 (from s % 3)
+  s = (7*s + grid[row][t]) % 251   # key = program's own code bytes
+  v = (mul*c[i] OP c[i-1]*c[i+1] + s + 63001) % 251
+  c[i] = v
+
+Self-modification ("torsion"): after each step the program writes:
+  - digit v%9+1 over the multiplier at (8,10), starts as '3'
+  - '+' (v even) or '-' (v odd) over operator at (4,11), starts '+'
+
+Check: final buffer compared with rows 2 and 3, which hold target as
+two letters A-P per byte (high nibble, low nibble). Any mismatch
+prints Nope.
+
+Anti-patch trick: patching the code changes the bytes read into s, so
+a patched checker computes a different transform.
+
+------------------------------------------------------------------------
+3. INVERSION
+------------------------------------------------------------------------
+s never depends on input, so whole s sequence is precomputed:
+
+  s=137
+  for k in 0..127:
+    i=k%32
+    t=(s+3*i+k//32)%79
+    m=s%3
+    s=(7*s + grid[m+m//2+6][t])%251
+
+Each step is linear in c[i], and mul in 1..9 always has inverse mod
+251. Going k=127 down to 0:
+
+  mul,op = from v of step k-1 (value still at buf[(k-1)%32])
+  for k=0 use mul=3, op='+'
+  c[i] = (v - s_k - 63001 -/+ c[i-1]*c[i+1]) * mul^-1 mod 251
+
+Neighbour values are exactly what is still in buffer at that moment,
+so backward pass is exact.
+
+Solver also runs forward model as check, and original interpreter
+prints Correct! for the flag.
+
+Usage:
+  python solve.py [path/to/torsion.zip | path/to/torsion.bf]
+
+------------------------------------------------------------------------
+4. SOLVER (solve.py logic)
+------------------------------------------------------------------------
+  S = state_sequence(grid)  # 128 values
+  target = [(grid[2][x]-65)*16 + (grid[3][x]-65) for x in 1..32]
+  buf = list(target)
+  for k=127..0:
+    i=k%32
+    mul,sg = (3,1) if k==0 else (pv%9+1, 1 if pv even else -1)
+    buf[i] = (buf[i]-S[k]-63001-sg*a*b) * pow(mul,-1,251) %251
+
+------------------------------------------------------------------------
+5. FLAG
+------------------------------------------------------------------------
+Shaastra{s3lf_r3wr1t1ng_0pc0d3s}
+
+------------------------------------------------------------------------
+6. LESSON
+------------------------------------------------------------------------
+Self-modifying code + code-as-key makes patching useless. But if the
+state stream is input-independent and every step is invertible mod p,
+backward simulation recovers input without ever patching.
+========================================================================
